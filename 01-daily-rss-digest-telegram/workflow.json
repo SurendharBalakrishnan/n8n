@@ -1,0 +1,267 @@
+{
+  "name": "Day 1 - Latest Ai News Telegram Bot",
+  "nodes": [
+    {
+      "parameters": {
+        "rule": {
+          "interval": [
+            {
+              "triggerAtHour": 7
+            }
+          ]
+        }
+      },
+      "type": "n8n-nodes-base.scheduleTrigger",
+      "typeVersion": 1.3,
+      "position": [
+        -208,
+        16
+      ],
+      "id": "971689df-4f43-4b4b-90a5-9a787b321efc",
+      "name": "Schedule Trigger"
+    },
+    {
+      "parameters": {
+        "jsCode": "const feeds = [\n  { source: 'OpenAI',          category: 'AI',      url: 'https://openai.com/news/rss.xml' },\n  { source: 'Google DeepMind', category: 'AI',      url: 'https://deepmind.google/blog/rss.xml' },\n  { source: 'Hugging Face',    category: 'AI',      url: 'https://huggingface.co/blog/feed.xml' },\n  { source: 'TechCrunch AI',   category: 'AI',      url: 'https://techcrunch.com/category/artificial-intelligence/feed/' },\n  { source: 'ET Markets',      category: 'Finance', url: 'https://economictimes.indiatimes.com/markets/stocks/rss.cms' },\n  { source: 'Business Standard', category: 'Finance', url: 'https://www.business-standard.com/rss/finance-103.rss' },\n  { source: 'RBI',             category: 'Finance', url: 'https://www.rbi.org.in/Scripts/Rss.aspx?Id=28' },\n];\nreturn feeds.map(f => ({ json: f }));"
+      },
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        0,
+        16
+      ],
+      "id": "16075ab8-3cf6-483e-97a5-6c07bc735837",
+      "name": "Feeds",
+      "alwaysOutputData": false
+    },
+    {
+      "parameters": {
+        "url": "={{ $json.url }}",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "User-Agent",
+              "value": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0 Safari/537.36"
+            },
+            {
+              "name": "Accept",
+              "value": "application/rss+xml, application/xml, text/xml, */*"
+            }
+          ]
+        },
+        "options": {
+          "response": {
+            "response": {
+              "responseFormat": "text"
+            }
+          }
+        }
+      },
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.4,
+      "position": [
+        208,
+        16
+      ],
+      "id": "de631dad-3120-437a-a70e-bb34c5480bbb",
+      "name": "Fetch Feed",
+      "onError": "continueRegularOutput"
+    },
+    {
+      "parameters": {
+        "options": {}
+      },
+      "type": "n8n-nodes-base.xml",
+      "typeVersion": 1,
+      "position": [
+        416,
+        16
+      ],
+      "id": "9bea7b8d-ddf4-449f-946c-45cec2a6090f",
+      "name": "Parse XML",
+      "onError": "continueRegularOutput"
+    },
+    {
+      "parameters": {
+        "jsCode": "const feeds = $('Feeds').all().map(f => f.json);\n\nconst txt = v =>\n  v && typeof v === 'object' ? (v._ ?? v['#text'] ?? '') : (v ?? '');\n\nconst host = u => {\n  const m = String(u ?? '').match(/^https?:\\/\\/([^\\/?#]+)/i);\n  return m ? m[1].replace(/^www\\./, '').split('.').slice(-2).join('.') : '';\n};\n\n// feed row whose domain matches a given URL\nconst findFeed = url => {\n  const h = host(url);\n  return h ? feeds.find(f => host(f.url) === h) : undefined;\n};\n\nconst out = [];\n\nfor (const item of $input.all()) {\n  const j = item.json;\n  if (j.error) continue;\n\n  const channelLink = txt(j.rss?.channel?.link ?? '');\n  let entries = j.rss?.channel?.item ?? j.feed?.entry ?? j['rdf:RDF']?.item ?? [];\n  if (!Array.isArray(entries)) entries = [entries];\n\n  for (const e of entries) {\n    let link = Array.isArray(e.link) ? e.link[0] : e.link;\n    if (link && typeof link === 'object') link = link.$?.href ?? txt(link);\n    link = String(link ?? '');\n\n    // article link first, then the channel's own link\n    const meta = findFeed(link) ?? findFeed(channelLink);\n\n    const rawDate = e.pubDate ?? e.published ?? e.updated ?? e['dc:date'];\n    const d = rawDate ? new Date(txt(rawDate)) : null;\n\n    out.push({\n      json: {\n        source: meta?.source ?? 'Unknown',\n        category: meta?.category ?? 'Other',\n        title: String(txt(e.title)).trim(),\n        link,\n        isoDate: d && !isNaN(d) ? d.toISOString() : null,\n        contentSnippet: String(txt(e.description ?? e.summary ?? ''))\n          .replace(/<[^>]*>/g, '')\n          .slice(0, 300),\n      },\n    });\n  }\n}\n\nreturn out;"
+      },
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        624,
+        16
+      ],
+      "id": "8b09a418-802f-4d95-9ef7-50d3e984bd40",
+      "name": "Flatten Items"
+    },
+    {
+      "parameters": {
+        "chatId": "1331820505",
+        "text": "={{ $json.text }}",
+        "additionalFields": {
+          "parse_mode": "HTML"
+        }
+      },
+      "type": "n8n-nodes-base.telegram",
+      "typeVersion": 1.2,
+      "position": [
+        1264,
+        -32
+      ],
+      "id": "ad3ce15d-f2eb-4818-8ca5-3f9dc06987e5",
+      "name": "Send a text message",
+      "webhookId": "8692f726-3c9d-421b-8705-5f5b98e0d4c8",
+      "credentials": {
+        "telegramApi": {
+          "id": "0u8qLvUzEAZGI6EX",
+          "name": "day 1 latest ai news telegram bot"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 3
+          },
+          "conditions": [
+            {
+              "id": "f0154a69-080d-4bc3-a375-623250d74a08",
+              "leftValue": "={{ $json.isoDate ? new Date($json.isoDate).getTime() > $now.minus({ hours: 24 }).toMillis() : false }}",
+              "rightValue": "",
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "type": "n8n-nodes-base.filter",
+      "typeVersion": 2.3,
+      "position": [
+        832,
+        16
+      ],
+      "id": "f5f058c0-e95c-4ebf-8b0d-738e1bbe91ca",
+      "name": "Last 24 hrs"
+    },
+    {
+      "parameters": {
+        "jsCode": "const esc = s => String(s ?? '')\n  .replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');\nconst maxPerSource = 5;\n\nif ($input.all().length === 0) {\n  return [{ json: { text: 'No new items in the last 24 hours.' } }];\n}\n\n// newest first\nconst items = $input.all().map(i => i.json)\n  .sort((a, b) => new Date(b.isoDate) - new Date(a.isoDate));\n\n// category -> source -> top N articles\nconst tree = {};\nfor (const it of items) {\n  const cat = it.category || 'Other';\n  const src = it.source || 'Unknown';\n  tree[cat] ||= {};\n  tree[cat][src] ||= [];\n  if (tree[cat][src].length < maxPerSource) tree[cat][src].push(it);\n}\n\n// one block per source, category header on the first block of each category\nconst blocks = [];\nfor (const [cat, sources] of Object.entries(tree)) {\n  let first = true;\n  for (const [src, arr] of Object.entries(sources)) {\n    let b = first ? `\\n<b>━━ ${esc(cat)} ━━</b>\\n` : '';\n    first = false;\n    b += `\\n<b>${esc(src)}</b>\\n`;\n    for (const a of arr) {\n      const href = esc(a.link).replace(/\"/g, '&quot;');\n      b += `• <a href=\"${href}\">${esc(a.title)}</a>\\n`;\n    }\n    blocks.push(b);\n  }\n}\n\n// split into messages under Telegram's 4096-char limit\nconst header = `<b>📰 Daily Digest – ${$now.toFormat('dd LLL yyyy')}</b>\\n`;\nconst messages = [];\nlet cur = header;\nfor (const b of blocks) {\n  if ((cur + b).length > 3800) { messages.push(cur); cur = ''; }\n  cur += b;\n}\nmessages.push(cur);\n\nreturn messages.map(text => ({ json: { text } }));"
+      },
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1040,
+        16
+      ],
+      "id": "93acdcc8-3671-42fd-81ec-4a1bca4440bc",
+      "name": "Code in JavaScript"
+    }
+  ],
+  "pinData": {},
+  "connections": {
+    "Schedule Trigger": {
+      "main": [
+        [
+          {
+            "node": "Feeds",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Feeds": {
+      "main": [
+        [
+          {
+            "node": "Fetch Feed",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Fetch Feed": {
+      "main": [
+        [
+          {
+            "node": "Parse XML",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Parse XML": {
+      "main": [
+        [
+          {
+            "node": "Flatten Items",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Flatten Items": {
+      "main": [
+        [
+          {
+            "node": "Last 24 hrs",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Send a text message": {
+      "main": [
+        []
+      ]
+    },
+    "Last 24 hrs": {
+      "main": [
+        [
+          {
+            "node": "Code in JavaScript",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Code in JavaScript": {
+      "main": [
+        [
+          {
+            "node": "Send a text message",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "active": false,
+  "settings": {
+    "executionOrder": "v1",
+    "binaryMode": "separate"
+  },
+  "versionId": "025a4d51-4bb6-4708-b669-8f79b834e24d",
+  "meta": {
+    "templateCredsSetupCompleted": true,
+    "instanceId": "f0ac246c4b0a2f0f3c6656ed259cc53503fdbfc3975c12fe31ac45e8d9608f8c"
+  },
+  "id": "59YmDjXnX5Xcs0te",
+  "tags": []
+}
