@@ -9,7 +9,7 @@ Built by **Surendhar Balakrishnan** as part of a transition into AI Engineering.
 | # | Date | Automation | Folder | Status |
 | --- | --- | --- | --- | --- |
 | 1 | Dec 1 | Daily RSS digest to Telegram | [01-daily-rss-digest-telegram](./01-daily-rss-digest-telegram) | Done |
-| 2 | Dec 2 | Webhook receiver (FastAPI, Pydantic, Postgres) | 02-webhook-receiver | Planned |
+| 2 | Dec 2 | Webhook receiver (FastAPI, Pydantic, Postgres) | 02-webhook-receiver | Done |
 | 3 | Dec 3 | PDF invoice extractor to JSON | 03-pdf-invoice-extractor | Planned |
 | 4 | Dec 4 | LLM email summarizer with structured JSON output | 04-llm-email-summarizer | Planned |
 | 5 | Dec 5 | LLM receipt categorizer | 05-receipt-categorizer | Planned |
