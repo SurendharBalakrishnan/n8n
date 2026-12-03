@@ -1,0 +1,367 @@
+{
+  "name": "03 PDF Invoice Extractor",
+  "nodes": [
+    {
+      "id": "node-1",
+      "name": "Invoice Upload",
+      "type": "n8n-nodes-base.formTrigger",
+      "typeVersion": 2.2,
+      "position": [
+        0,
+        0
+      ],
+      "parameters": {
+        "formTitle": "Invoice Upload",
+        "formFields": {
+          "values": [
+            {
+              "fieldLabel": "Invoice",
+              "fieldType": "file",
+              "acceptFileTypes": ".pdf",
+              "multipleFiles": false,
+              "requiredField": true
+            }
+          ]
+        },
+        "options": {}
+      },
+      "webhookId": "a3f1c2d4-5b6e-4f70-8a91-0b2c3d4e5f60"
+    },
+    {
+      "id": "node-2",
+      "name": "Extract PDF Text",
+      "type": "n8n-nodes-base.extractFromFile",
+      "typeVersion": 1,
+      "position": [
+        220,
+        0
+      ],
+      "parameters": {
+        "operation": "pdf",
+        "binaryPropertyName": "Invoice",
+        "options": {}
+      }
+    },
+    {
+      "id": "node-3",
+      "name": "Information Extractor",
+      "type": "@n8n/n8n-nodes-langchain.informationExtractor",
+      "typeVersion": 1.2,
+      "position": [
+        440,
+        0
+      ],
+      "parameters": {
+        "text": "={{ $json.text }}",
+        "schemaType": "fromJson",
+        "jsonSchemaExample": "{\n  \"vendor_name\": \"ABC Traders\",\n  \"invoice_number\": \"INV-100\",\n  \"invoice_date\": \"2026-01-31\",\n  \"currency\": \"INR\",\n  \"line_items\": [\n    {\n      \"description\": \"Item\",\n      \"quantity\": 1,\n      \"unit_price\": 100,\n      \"amount\": 100\n    }\n  ],\n  \"subtotal\": 100,\n  \"tax\": 18,\n  \"total\": 118\n}",
+        "options": {
+          "systemPromptTemplate": "Extract only values present in the invoice. Never guess. Dates as YYYY-MM-DD. Numbers without commas or currency symbols."
+        }
+      }
+    },
+    {
+      "id": "node-4",
+      "name": "Google Gemini Chat Model",
+      "type": "@n8n/n8n-nodes-langchain.lmChatGoogleGemini",
+      "typeVersion": 1,
+      "position": [
+        440,
+        220
+      ],
+      "parameters": {
+        "options": {
+          "temperature": 0
+        }
+      }
+    },
+    {
+      "id": "node-5",
+      "name": "Validate",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        800,
+        0
+      ],
+      "parameters": {
+        "language": "pythonNative",
+        "pythonCode": "d = _items[0][\"json\"][\"output\"]\nerrors = []\n\ndef num(v):\n    return isinstance(v, (int, float))\n\ndef near(a, b):\n    return num(a) and num(b) and abs(a - b) <= 1\n\nfor f in [\"vendor_name\", \"invoice_number\", \"invoice_date\"]:\n    if not d.get(f):\n        errors.append(f\"Missing {f}\")\n\nfor f in [\"subtotal\", \"tax\", \"total\"]:\n    if not num(d.get(f)):\n        errors.append(f\"{f} is not a number\")\n\nitems = d.get(\"line_items\") or []\nif not items:\n    errors.append(\"No line items\")\n\nline_sum = 0\nfor n, i in enumerate(items, start=1):\n    qty, price, amount = i.get(\"quantity\"), i.get(\"unit_price\"), i.get(\"amount\")\n    if not (num(qty) and num(price) and near(qty * price, amount)):\n        errors.append(f\"Line {n}: qty x price != amount\")\n    if num(amount):\n        line_sum += amount\n\nif not near(line_sum, d.get(\"subtotal\")):\n    errors.append(\"Line items do not add up to subtotal\")\n\nif num(d.get(\"subtotal\")) and num(d.get(\"tax\")):\n    if not near(d[\"subtotal\"] + d[\"tax\"], d.get(\"total\")):\n        errors.append(\"Subtotal + tax != total\")\n\nkey = f\"{d.get('vendor_name')}|{d.get('invoice_number')}\"\ninvoice_key = \"\".join(key.lower().split())\n\nreturn [{\"json\": {**d, \"invoice_key\": invoice_key,\n                  \"status\": \"needs_review\" if errors else \"valid\",\n                  \"errors\": errors}}]\n"
+      }
+    },
+    {
+      "id": "node-6",
+      "name": "Find Invoice",
+      "type": "n8n-nodes-base.dataTable",
+      "typeVersion": 1,
+      "position": [
+        1020,
+        0
+      ],
+      "parameters": {
+        "operation": "get",
+        "dataTableId": {
+          "__rl": true,
+          "mode": "name",
+          "value": "invoices"
+        },
+        "filters": {
+          "conditions": [
+            {
+              "keyName": "invoice_key",
+              "condition": "eq",
+              "keyValue": "={{ $json.invoice_key }}"
+            }
+          ]
+        }
+      },
+      "alwaysOutputData": true
+    },
+    {
+      "id": "node-7",
+      "name": "Is Duplicate?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        1240,
+        0
+      ],
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "loose",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "id": "c1",
+              "leftValue": "={{ $json.id }}",
+              "rightValue": "",
+              "operator": {
+                "type": "number",
+                "operation": "exists",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      }
+    },
+    {
+      "id": "node-8",
+      "name": "Duplicate Message",
+      "type": "n8n-nodes-base.form",
+      "typeVersion": 1,
+      "position": [
+        1480,
+        -120
+      ],
+      "parameters": {
+        "operation": "completion",
+        "completionTitle": "Duplicate invoice",
+        "completionMessage": "This invoice was already processed.",
+        "options": {}
+      },
+      "webhookId": "b4a2d3e5-6c7f-4081-9ba2-1c3d4e5f6071"
+    },
+    {
+      "id": "node-9",
+      "name": "Save Invoice",
+      "type": "n8n-nodes-base.dataTable",
+      "typeVersion": 1,
+      "position": [
+        1480,
+        120
+      ],
+      "parameters": {
+        "operation": "insert",
+        "dataTableId": {
+          "__rl": true,
+          "mode": "name",
+          "value": "invoices"
+        },
+        "columns": {
+          "mappingMode": "defineBelow",
+          "value": {
+            "invoice_key": "={{ $('Validate').first().json.invoice_key }}",
+            "vendor_name": "={{ $('Validate').first().json.vendor_name }}",
+            "invoice_number": "={{ $('Validate').first().json.invoice_number }}",
+            "status": "={{ $('Validate').first().json.status }}",
+            "total": "={{ $('Validate').first().json.total }}"
+          },
+          "matchingColumns": [],
+          "schema": [
+            {
+              "id": "invoice_key",
+              "displayName": "invoice_key",
+              "type": "string",
+              "required": false,
+              "display": true,
+              "defaultMatch": false,
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "vendor_name",
+              "displayName": "vendor_name",
+              "type": "string",
+              "required": false,
+              "display": true,
+              "defaultMatch": false,
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "invoice_number",
+              "displayName": "invoice_number",
+              "type": "string",
+              "required": false,
+              "display": true,
+              "defaultMatch": false,
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "status",
+              "displayName": "status",
+              "type": "string",
+              "required": false,
+              "display": true,
+              "defaultMatch": false,
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "total",
+              "displayName": "total",
+              "type": "number",
+              "required": false,
+              "display": true,
+              "defaultMatch": false,
+              "canBeUsedToMatch": true
+            }
+          ]
+        },
+        "options": {}
+      }
+    },
+    {
+      "id": "node-10",
+      "name": "Result Message",
+      "type": "n8n-nodes-base.form",
+      "typeVersion": 1,
+      "position": [
+        1700,
+        120
+      ],
+      "parameters": {
+        "operation": "completion",
+        "completionTitle": "Invoice processed",
+        "completionMessage": "={{ JSON.stringify($('Validate').first().json) }}",
+        "options": {}
+      },
+      "webhookId": "c5b3e4f6-7d80-4192-acb3-2d4e5f607182"
+    }
+  ],
+  "connections": {
+    "Invoice Upload": {
+      "main": [
+        [
+          {
+            "node": "Extract PDF Text",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Extract PDF Text": {
+      "main": [
+        [
+          {
+            "node": "Information Extractor",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Information Extractor": {
+      "main": [
+        [
+          {
+            "node": "Validate",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Validate": {
+      "main": [
+        [
+          {
+            "node": "Find Invoice",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Find Invoice": {
+      "main": [
+        [
+          {
+            "node": "Is Duplicate?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Is Duplicate?": {
+      "main": [
+        [
+          {
+            "node": "Duplicate Message",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Save Invoice",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Save Invoice": {
+      "main": [
+        [
+          {
+            "node": "Result Message",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Google Gemini Chat Model": {
+      "ai_languageModel": [
+        [
+          {
+            "node": "Information Extractor",
+            "type": "ai_languageModel",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "settings": {
+    "executionOrder": "v1"
+  },
+  "pinData": {}
+}
